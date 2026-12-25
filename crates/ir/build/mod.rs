@@ -110,9 +110,10 @@ fn generate_op_code_rs(config: &Config, isa: &Isa, contents: &mut String) -> Res
 }
 
 fn generate_encode_rs(config: &Config, isa: &Isa, contents: &mut String) -> Result<(), Error> {
+    // Chunked `Op::encode` adds a dispatch arm per variant, so allow extra room.
     let expected_size = match config.simd {
-        true => 215_000,
-        false => 175_000,
+        true => 280_000,
+        false => 240_000,
     };
     write_to_buffer(contents, expected_size, |buffer| {
         write!(buffer, "{}", DisplayEncode::new(isa, Indent::default()))

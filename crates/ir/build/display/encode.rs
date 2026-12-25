@@ -68,8 +68,18 @@ impl<'a, T> DisplayEncode<&'a T> {
     }
 }
 
+/// Number of `Op` variants handled by each outlined `encode_chunk_{i}` helper.
+///
+/// Splitting `Op::encode` keeps every generated function well below the
+/// Internet Computer's per-function Wasm complexity limit of 1,000,000.
+const ENCODE_CHUNK_SIZE: usize = 64;
+
 impl Display for DisplayEncode<&'_ Isa> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // `chunked-encode` outlines `Op::encode` into per-chunk helpers.
+        if cfg!(feature = "chunked-encode") {
+            return self.fmt_chunked(f);
+        }
         let indent = self.indent;
         let impls = DisplaySequence::new(
             "",
@@ -90,6 +100,55 @@ impl Display for DisplayEncode<&'_ Isa> {
             {indent}}}\n\
         "
         )
+    }
+}
+
+impl DisplayEncode<&'_ Isa> {
+    fn fmt_chunked(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let indent = self.indent;
+        let chunks = self.value.ops.chunks(ENCODE_CHUNK_SIZE);
+        writeln!(f, "{indent}impl Encode for Op {{")?;
+        writeln!(
+            f,
+            "{indent}    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<E::Pos, E::Error> {{"
+        )?;
+        writeln!(f, "{indent}        match self {{")?;
+        for (i, chunk) in chunks.clone().enumerate() {
+            write!(f, "{indent}            ")?;
+            for (j, op) in chunk.iter().enumerate() {
+                if j > 0 {
+                    write!(f, " | ")?;
+                }
+                write!(f, "Self::{} {{ .. }}", DisplayIdent::camel(op))?;
+            }
+            writeln!(f, " => self.encode_chunk_{i}(encoder),")?;
+        }
+        writeln!(f, "{indent}        }}")?;
+        writeln!(f, "{indent}    }}")?;
+        writeln!(f, "{indent}}}")?;
+        writeln!(f)?;
+        writeln!(f, "{indent}impl Op {{")?;
+        for (i, chunk) in chunks.enumerate() {
+            let arms = DisplaySequence::new(
+                "",
+                chunk
+                    .iter()
+                    .map(|op| DisplayEncode::new(op, indent.inc_by(3))),
+            );
+            write!(
+                f,
+                "\
+            {indent}    #[inline(never)]\n\
+            {indent}    fn encode_chunk_{i}<E: Encoder>(&self, encoder: &mut E) -> Result<E::Pos, E::Error> {{\n\
+            {indent}        match self {{\n\
+                                {arms}\n\
+            {indent}            _ => unreachable!(),\n\
+            {indent}        }}\n\
+            {indent}    }}\n\
+            "
+            )?;
+        }
+        writeln!(f, "{indent}}}")
     }
 }
 
